@@ -1,6 +1,5 @@
-name: 1. CppGen check
+name: CppGen check
 
-# Запуск вручную: вкладка Actions -> "1. CppGen check" -> Run workflow
 on:
   workflow_dispatch:
 
@@ -14,49 +13,26 @@ jobs:
         with:
           dotnet-version: 8.0.x
 
-      # CppGen написан под Windows (пути через "\", ReadKey в конце).
-      # Патчим его на лету, исходники в репозитории не меняются.
       - name: Patch CppGen for Linux
         run: |
-          python3 - <<'PY'
-          import re, pathlib
-          for p in pathlib.Path("CppGen/CppGen").glob("*.cs"):
-              s = p.read_text(encoding="utf-8-sig")
-              o = s
-              # @"\foo\bar" -> @"/foo/bar" (только пути-литералы, регулярки не трогаем)
-              def fix(m):
-                  body = m.group(1)
-                  if re.fullmatch(r'\\?[A-Za-z0-9_.\\]*', body):
-                      return '@"' + body.replace("\\", "/") + '"'
-                  return m.group(0)
-              s = re.sub(r'@"(\\[^"]*)"', fix, s)
-              s = s.replace("Console.ReadKey();", "")
-              if s != o:
-                  p.write_text(s, encoding="utf-8")
-                  print("patched", p)
-          PY
-          sed -i 's#<TargetFramework>net6.0</TargetFramework>#<TargetFramework>net8.0</TargetFramework>#' CppGen/CppGen/CppGen.csproj
-          git diff --stat | tail -5
+          sed -i '/@"\\/ s#\\#/#g' CppGen/CppGen/Program.cs CppGen/CppGen/Shader.cs CppGen/CppGen/Sprite.cs
+          sed -i 's/Console.ReadKey();//' CppGen/CppGen/Program.cs
+          sed -i 's#net6.0#net8.0#' CppGen/CppGen/CppGen.csproj
+          mkdir -p CppProject/Generated
 
-      - name: Run CppGen (GML -> C++)
+      - name: Run CppGen
         working-directory: CppGen/CppGen
         run: |
-          W="$GITHUB_WORKSPACE"
-          mkdir -p "$W/CppProject/Generated"
-          # "n" на вопрос про изменённые шейдеры
-          echo n | dotnet run -c Release -- \
-            "$W/GmProject" "$W/CppProject/Generated" \
-            "$W/CppProject/Asset/Sprites" "$W/CppProject/Asset/Shaders" \
-            "$W/CppGen/gml.json" 2>&1 | tee "$W/codegen.log"
-          echo "---- summary ----"
-          grep -E "Success!|Finished with" "$W/codegen.log" || true
-          ls "$W/CppProject/Generated" | wc -l
+          echo n | dotnet run -c Release -- "$GITHUB_WORKSPACE/GmProject" "$GITHUB_WORKSPACE/CppProject/Generated" "$GITHUB_WORKSPACE/CppProject/Asset/Sprites" "$GITHUB_WORKSPACE/CppProject/Asset/Shaders" "$GITHUB_WORKSPACE/CppGen/gml.json" 2>&1 | tee "$GITHUB_WORKSPACE/codegen.log"
+
+      - name: Show result
+        if: always()
+        run: |
+          tail -n 40 codegen.log || true
+          ls CppProject/Generated | wc -l
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: codegen-result
-          path: |
-            codegen.log
-            CppProject/Generated
-            CppGen/CppGen/Logs
+          path: codegen.log
